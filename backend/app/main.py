@@ -97,7 +97,7 @@ def create_app(
             if resolved_settings.webhook_kms_key_id is not None:
                 kms_client = boto3.client("kms")
                 application.state.webhook_secret_provider = KMSWebhookSecretProvider(
-                    kms_client, resolved_settings.webhook_kms_key_id
+                    kms_client, resolved_settings.webhook_kms_key_id.get_secret_value()
                 )
 
             if resolved_settings.provisioner_database_url is not None:
