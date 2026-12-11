@@ -183,7 +183,7 @@ jobs:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d aegis_test -v ON_ERROR_STOP=1 -c "GRANT SELECT, UPDATE, DELETE ON TABLE audit_events TO aegis_test_mutator"
       - name: Verify tenant RLS, provisioning function and least-privilege roles
-        run: python -m pytest backend/tests/test_postgres_rls.py backend/tests/test_postgres_memberships.py backend/tests/test_postgres_tenant_profile.py backend/tests/test_postgres_assets.py backend/tests/test_postgres_endpoints.py backend/tests/test_postgres_knowledge.py backend/tests/test_postgres_webhook_worker.py backend/tests/test_postgres_endpoint_health_transitions.py -q
+        run: python -m pytest backend/tests/test_postgres_rls.py backend/tests/test_postgres_memberships.py backend/tests/test_postgres_tenant_profile.py backend/tests/test_postgres_assets.py backend/tests/test_postgres_endpoints.py backend/tests/test_postgres_knowledge.py backend/tests/test_postgres_webhook_worker.py backend/tests/test_postgres_endpoint_health_transitions.py backend/tests/test_postgres_endpoint_detections.py -q
 
   container-smoke:
     name: Build and smoke-test API container
