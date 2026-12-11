@@ -68,6 +68,19 @@ async def test_endpoint_isolation_requires_distinct_manager_and_is_audited():
                 "fingerprint":hashlib.sha256(public).hexdigest()})).scalar_one()
             await session.commit()
 
+        async with admin_factory() as session:
+            privileges = (await session.execute(text("""
+                SELECT
+                  has_table_privilege('aegis_runtime','public.endpoint_response_actions','SELECT'),
+                  has_table_privilege('aegis_provisioner','public.endpoint_response_actions','SELECT'),
+                  has_function_privilege('aegis_runtime',
+                    'public.aegis_endpoint_response_approve(uuid,uuid,text)','EXECUTE'),
+                  has_function_privilege('aegis_provisioner',
+                    'public.aegis_endpoint_response_approve(uuid,uuid,text)','EXECUTE')
+            """))).one()
+            assert privileges == (False,False,False,True)
+            await session.commit()
+
         async with provisioner_factory() as session:
             request = (await session.execute(text("""
                 SELECT action_id,status,expires_at
