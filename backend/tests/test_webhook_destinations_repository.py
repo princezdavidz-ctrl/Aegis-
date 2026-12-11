@@ -53,7 +53,7 @@ async def test_create_passes_ciphertext_only_and_returns_no_secret_material():
     ciphertext = b"\x01" * 128
 
     result = await create_webhook_destination(
-        factory, tenant_id=uuid4(), actor="security-admin",
+        factory, destination_id=destination_id, tenant_id=uuid4(), actor="security-admin",
         name="SOC alerts", target_url="https://alerts.example.org/aegis",
         event_types=["endpoint.health"], secret_ciphertext=ciphertext,
         secret_key_ref="arn:aws:kms:region:account:key/id",
