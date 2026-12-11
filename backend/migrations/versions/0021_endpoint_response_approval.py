@@ -123,7 +123,7 @@ def upgrade() -> None:
       SET search_path=pg_catalog,public,pg_temp
       AS $function$
       DECLARE v_action public.endpoint_response_actions%ROWTYPE;
-      DECLARE v_now timestamptz := clock_timestamp();
+      v_now timestamptz := clock_timestamp();
       BEGIN
         IF p_tenant_id IS NULL OR p_action_id IS NULL OR p_actor IS NULL
           OR length(btrim(p_actor)) NOT BETWEEN 1 AND 128
