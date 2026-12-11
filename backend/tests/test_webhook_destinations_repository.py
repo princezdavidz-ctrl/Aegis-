@@ -63,6 +63,7 @@ async def test_create_passes_ciphertext_only_and_returns_no_secret_material():
     assert "secret_ciphertext" not in result
     assert "secret_key_ref" not in result
     assert session.calls[0][1]["secret_ciphertext"] == ciphertext
+    assert session.calls[0][1]["destination_id"] == destination_id
     assert session.committed
 
 
