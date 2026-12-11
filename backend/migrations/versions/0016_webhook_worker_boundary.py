@@ -161,8 +161,8 @@ def upgrade() -> None:
                     OR (o.status = 'processing' AND o.lease_expires_at < now())
                   )
                 ORDER BY o.next_attempt_at, o.created_at, o.id
-                FOR UPDATE OF o SKIP LOCKED
                 LIMIT p_batch_size
+                FOR UPDATE OF o SKIP LOCKED
             LOOP
                 UPDATE public.endpoint_webhook_outbox o
                 SET status = 'processing',
