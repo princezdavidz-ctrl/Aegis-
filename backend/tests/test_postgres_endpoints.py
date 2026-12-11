@@ -182,9 +182,10 @@ async def test_recovery_webhook_is_transactional_deduplicated_and_tenant_scoped(
             for index, destination_id in enumerate(destination_ids):
                 await session.execute(text("""
                     SELECT * FROM public.aegis_webhook_create_destination(
-                        :destination_id,:tenant_id,:actor,:name,:target_url,
+                        CAST(:destination_id AS uuid),CAST(:tenant_id AS uuid),
+                        CAST(:actor AS text),CAST(:name AS text),CAST(:target_url AS text),
                         ARRAY['endpoint.health.recovered']::text[],
-                        :ciphertext,:key_ref,1,1)
+                        CAST(:ciphertext AS bytea),CAST(:key_ref AS text),1::smallint,1::integer)
                 """), {
                     "destination_id":destination_id,"tenant_id":tenant_id,"actor":actor,
                     "name":f"recovery-{index}","target_url":f"https://notify-{index}.example.test/hook",
