@@ -94,7 +94,7 @@ async def test_stale_offline_transitions_are_once_only_and_recovery_resets_state
             await session.commit()
 
         config = EndpointHealthTransitionConfig(
-            batch_size=10,online_threshold_seconds=10,stale_threshold_seconds=30
+            batch_size=10,online_threshold_seconds=10,stale_threshold_seconds=300
         )
         stale = await evaluate_endpoint_health_batch(provisioner_factory,config)
         assert (stale.evaluated,stale.enqueued) == (1,1)
