@@ -103,6 +103,26 @@ class WebhookDeliveryWorker:
 
     async def _deliver(self, job: dict[str, Any]) -> WebhookDeliveryResult:
         started = time.monotonic()
+        # Re-check the global and tenant controls immediately before secret
+        # decryption and network I/O. A kill-switch change after claim therefore
+        # prevents this job from opening an outbound connection.
+        async with self._sessions() as gate_session:
+            allowed = await gate_session.scalar(
+                text("""
+                    SELECT public.aegis_webhook_worker_authorize_delivery(
+                        :outbox_id, :lease_token
+                    )
+                """),
+                {
+                    "outbox_id": UUID(str(job["outbox_id"])),
+                    "lease_token": UUID(str(job["lease_token"])),
+                },
+            )
+        if not allowed:
+            return WebhookDeliveryResult(
+                "retry", None, "delivery_paused",
+                int((time.monotonic() - started) * 1000),
+            )
         try:
             if job["secret_key_ref"] != self._secrets.key_id:
                 return WebhookDeliveryResult(
