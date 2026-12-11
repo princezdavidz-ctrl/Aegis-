@@ -108,3 +108,36 @@ def test_endpoint_health_configuration_rejects_overlapping_thresholds():
         Settings(endpoint_online_threshold_seconds=900, endpoint_stale_threshold_seconds=900)
     with pytest.raises(ValidationError):
         Settings(endpoint_online_threshold_seconds=0)
+
+
+
+def test_endpoint_detection_review_contract_rejects_invalid_status():
+    from app.api.endpoints import EndpointDetectionStatusInput
+    assert EndpointDetectionStatusInput(status="acknowledged").status == "acknowledged"
+    assert EndpointDetectionStatusInput(status="resolved").status == "resolved"
+    with pytest.raises(ValidationError):
+        EndpointDetectionStatusInput(status="closed")
+    with pytest.raises(ValidationError):
+        EndpointDetectionStatusInput(status="open")
+
+
+def test_endpoint_detection_response_contract_is_tenant_agnostic():
+    from app.api.endpoints import EndpointDetectionSummary
+    row = EndpointDetectionSummary(
+        detection_id=uuid4(),device_id=uuid4(),source_event_id=uuid4(),
+        rule_id="endpoint.credential_access_tool_observed",severity="medium",
+        title="Credential-access utility observed",
+        description="Tool presence alone does not establish malicious activity.",
+        evidence={"matched_processes":[{"name":"mimikatz","pids":[42]}]},
+        status="open",detected_at="2026-12-11T12:00:00Z",
+        updated_at="2026-12-11T12:00:00Z",
+    )
+    assert row.evidence["matched_processes"][0]["name"] == "mimikatz"
+    with pytest.raises(ValidationError):
+        EndpointDetectionSummary(
+            detection_id=uuid4(),device_id=uuid4(),source_event_id=uuid4(),
+            rule_id="endpoint.credential_access_tool_observed",severity="medium",
+            title="Credential-access utility observed",description="Indicator only.",
+            evidence={},status="open",detected_at="2026-12-11T12:00:00Z",
+            updated_at="2026-12-11T12:00:00Z",tenant_id=uuid4(),
+        )
