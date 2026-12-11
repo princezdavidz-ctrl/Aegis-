@@ -51,3 +51,10 @@ GRANT SELECT, INSERT, UPDATE ON TABLE
 -- The ingestor can inspect only its own membership row through tenant_memberships RLS.
 GRANT SELECT ON TABLE public.tenant_memberships TO aegis_ingestor;
 GRANT USAGE ON TYPE public.vector TO aegis_runtime, aegis_ingestor;
+
+-- Endpoint response approvals are exposed only through SECURITY DEFINER
+-- functions to the provisioner. Keep the approval records unavailable to the
+-- general read-only runtime role even though the baseline grant above covers
+-- all ordinary tenant tables.
+REVOKE ALL ON TABLE public.endpoint_response_actions FROM PUBLIC, aegis_runtime,
+    aegis_provisioner, aegis_ingestor, aegis_webhook_worker;
