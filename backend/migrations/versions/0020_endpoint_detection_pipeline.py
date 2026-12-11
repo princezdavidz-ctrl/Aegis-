@@ -65,6 +65,17 @@ def upgrade() -> None:
     """)
     op.execute("ALTER TABLE public.endpoint_detections OWNER TO aegis_migrator")
     op.execute("REVOKE ALL ON public.endpoint_detection_event_state,public.endpoint_detections FROM PUBLIC,aegis_runtime,aegis_provisioner,aegis_ingestor,aegis_webhook_worker")
+    op.execute("""
+        CREATE POLICY audit_events_endpoint_detection_migrator_append
+        ON public.audit_events FOR INSERT TO aegis_migrator
+        WITH CHECK (
+          resource_type='endpoint_detection' AND EXISTS (
+            SELECT 1 FROM public.endpoint_detections x
+            WHERE x.id::text=audit_events.resource_id
+              AND x.tenant_id=audit_events.tenant_id
+          )
+        )
+    """)
 
     op.execute("""
         CREATE FUNCTION public.aegis_endpoint_detection_claim_batch(p_batch_size integer)
@@ -142,7 +153,7 @@ def upgrade() -> None:
           INSERT INTO public.endpoint_detection_event_state(
             tenant_id,device_id,source_event_id,processed_at
           ) VALUES (p_tenant_id,p_device_id,p_source_event_id,clock_timestamp())
-          ON CONFLICT (tenant_id,source_event_id) DO NOTHING;
+          ON CONFLICT (tenant_id,device_id,source_event_id) DO NOTHING;
           RETURN v_count;
         END
         $function$
@@ -186,7 +197,7 @@ def upgrade() -> None:
         LANGUAGE plpgsql SECURITY DEFINER
         SET search_path=pg_catalog,public,pg_temp
         AS $function$
-        DECLARE v_rows integer;
+        DECLARE v_rows integer; v_detection public.endpoint_detections%ROWTYPE;
         BEGIN
           IF p_tenant_id IS NULL OR p_detection_id IS NULL OR p_actor IS NULL
             OR p_status IS NULL OR p_status NOT IN ('acknowledged','resolved')
@@ -198,8 +209,20 @@ def upgrade() -> None:
           ) THEN RAISE EXCEPTION 'endpoint manager role required' USING ERRCODE='42501'; END IF;
           UPDATE public.endpoint_detections
           SET status=p_status,updated_at=clock_timestamp()
-          WHERE tenant_id=p_tenant_id AND id=p_detection_id AND status<>'resolved';
+          WHERE tenant_id=p_tenant_id AND id=p_detection_id AND status<>'resolved'
+          RETURNING * INTO v_detection;
           GET DIAGNOSTICS v_rows=ROW_COUNT;
+          IF v_rows=1 THEN
+            INSERT INTO public.audit_events(
+              event_id,tenant_id,occurred_at,actor_subject,actor_type,action,
+              resource_type,resource_id,outcome,authorization_reason,correlation_id
+            ) VALUES (
+              gen_random_uuid(),p_tenant_id,clock_timestamp(),p_actor,'user',
+              CASE WHEN p_status='acknowledged' THEN 'endpoint.detection.acknowledge'
+                   ELSE 'endpoint.detection.resolve' END,
+              'endpoint_detection',v_detection.id::text,'succeeded','granted',gen_random_uuid()
+            );
+          END IF;
           RETURN v_rows=1;
         END
         $function$
@@ -226,5 +249,6 @@ def downgrade() -> None:
       "aegis_endpoint_detection_claim_batch(integer)",
     ):
       op.execute(f"DROP FUNCTION IF EXISTS public.{signature}")
+    op.execute("DROP POLICY IF EXISTS audit_events_endpoint_detection_migrator_append ON public.audit_events")
     op.execute("DROP TABLE IF EXISTS public.endpoint_detections")
     op.execute("DROP TABLE IF EXISTS public.endpoint_detection_event_state")
