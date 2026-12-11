@@ -117,7 +117,7 @@ def upgrade() -> None:
                 tenant_id,device_id,health_status,last_transition_at,
                 last_evaluated_heartbeat_at,updated_at
               ) VALUES (v_device.tenant_id,p_device_id,'online',v_now,v_now,v_now)
-              ON CONFLICT (device_id) DO UPDATE
+              ON CONFLICT ON CONSTRAINT endpoint_health_state_pkey DO UPDATE
                 SET health_status='online',
                     last_transition_at=CASE
                       WHEN public.endpoint_health_state.health_status <> 'online'
@@ -238,7 +238,7 @@ def upgrade() -> None:
                 v_device.tenant_id,v_device.id,v_next_status,v_now,
                 v_device.last_heartbeat_at,v_now
               )
-              ON CONFLICT (device_id) DO UPDATE SET
+              ON CONFLICT ON CONSTRAINT endpoint_health_state_pkey DO UPDATE SET
                 health_status=EXCLUDED.health_status,
                 last_transition_at=EXCLUDED.last_transition_at,
                 last_evaluated_heartbeat_at=EXCLUDED.last_evaluated_heartbeat_at,
