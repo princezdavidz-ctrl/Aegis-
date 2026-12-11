@@ -223,6 +223,12 @@ async def test_recovery_webhook_is_transactional_deduplicated_and_tenant_scoped(
                 UPDATE public.endpoint_events SET received_at=now()-interval '20 minutes'
                 WHERE device_id=:device_id AND event_id=:event_id
             """), {"device_id":device_id,"event_id":first_event})
+            await session.execute(text("""
+                UPDATE public.endpoint_devices
+                SET last_heartbeat_at=now()-interval '20 minutes',
+                    last_heartbeat_event_id=:event_id
+                WHERE id=:device_id
+            """), {"device_id":device_id,"event_id":first_event})
             await session.commit()
 
         # Prove the heartbeat and outbox insert share one transaction: deliberately
