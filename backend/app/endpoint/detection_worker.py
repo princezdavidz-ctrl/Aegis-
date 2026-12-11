@@ -1,6 +1,7 @@
 """Bounded, transactional endpoint process detection worker."""
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 from sqlalchemy import text
@@ -38,8 +39,9 @@ async def evaluate_endpoint_detection_batch(
                     "tenant_id": row.tenant_id,
                     "device_id": row.device_id,
                     "source_event_id": row.source_event_id,
-                    "findings": __import__("json").dumps(
-                        findings,ensure_ascii=False,separators=(",",":"),sort_keys=True
+                    "findings": json.dumps(
+                        findings,ensure_ascii=False,separators=(",",":"),
+                        sort_keys=True,allow_nan=False
                     ),
                 })
                 created += int(result.scalar_one())
