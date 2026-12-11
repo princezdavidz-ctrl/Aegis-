@@ -382,6 +382,8 @@ async def request_endpoint_isolation_route(
             device_id=device_id, actor=principal.subject, reason=payload.reason,
         )
     except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "23505":
+            raise HTTPException(status_code=409, detail="endpoint_response_action_conflict") from None
         raise _database_error(exc) from None
     except SQLAlchemyError:
         raise HTTPException(status_code=503, detail="endpoint_service_unavailable") from None
