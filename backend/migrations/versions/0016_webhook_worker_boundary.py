@@ -130,6 +130,25 @@ def upgrade() -> None:
                 RETURN;
             END IF;
 
+            WITH expired AS (
+                UPDATE public.endpoint_webhook_outbox o
+                SET status = 'dead_letter',
+                    lease_token = NULL,
+                    lease_expires_at = NULL,
+                    last_error_code = 'lease_expired_max_attempts',
+                    updated_at = now()
+                WHERE o.status = 'processing'
+                  AND o.lease_expires_at < now()
+                  AND o.attempt_count >= v_max_attempts
+                RETURNING o.tenant_id, o.id, o.attempt_count
+            )
+            INSERT INTO public.endpoint_webhook_delivery_attempt_events(
+                tenant_id, outbox_id, attempt_number, event_type, error_code
+            )
+            SELECT tenant_id, id, attempt_count, 'dead_letter',
+                   'lease_expired_max_attempts'
+            FROM expired;
+
             FOR v_item IN
                 SELECT o.id
                 FROM public.endpoint_webhook_outbox o
@@ -193,7 +212,7 @@ def upgrade() -> None:
             IF session_user <> 'aegis_webhook_worker' THEN
                 RAISE EXCEPTION 'webhook worker role required' USING ERRCODE = '42501';
             END IF;
-            IF p_outcome NOT IN ('delivered', 'retryable', 'permanent')
+            IF p_outcome IS NULL OR p_outcome NOT IN ('delivered', 'retryable', 'permanent')
                OR (p_http_status IS NOT NULL AND p_http_status NOT BETWEEN 100 AND 599)
                OR (p_error_code IS NOT NULL AND p_error_code !~ '^[a-z][a-z0-9_.-]{0,63}$')
                OR (p_duration_ms IS NOT NULL AND p_duration_ms NOT BETWEEN 0 AND 600000)
