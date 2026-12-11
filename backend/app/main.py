@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+
+import boto3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -17,10 +19,9 @@ from app.ai.specialist_service import SpecialistAnalysisAdapter
 from app.api.ai_analysis import router as ai_analysis_router
 from app.api.assets import router as assets_router
 from app.api.endpoints import router as endpoint_router
-from app.api.webhooks import router as webhook_router
-from app.endpoint.webhook_secrets import KMSWebhookSecretProvider
 from app.api.membership_bootstrap import router as membership_bootstrap_router
 from app.api.memberships import router as membership_router
+from app.api.webhooks import router as webhook_router
 from app.api.tenant_profile import router as tenant_profile_router
 from app.api.tenants import router as tenant_router
 from app.config import Settings
@@ -94,7 +95,6 @@ def create_app(
                 application.state.session_factory = factory
 
             if resolved_settings.webhook_kms_key_id is not None:
-                import boto3
                 kms_client = boto3.client("kms")
                 application.state.webhook_secret_provider = KMSWebhookSecretProvider(
                     kms_client, resolved_settings.webhook_kms_key_id
