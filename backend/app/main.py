@@ -6,11 +6,10 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import boto3
-
 from aegis_ai.config import AISettings
 from aegis_ai.gateway import ModelGateway
 from aegis_ai.providers.openai_compatible import OpenAICompatibleProvider
+import boto3
 from fastapi import FastAPI
 
 from app.ai.knowledge_config import KnowledgeSettings
