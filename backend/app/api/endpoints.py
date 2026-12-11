@@ -219,9 +219,12 @@ async def ingest_signed_event(payload: SignedEventInput, request: Request) -> Ev
         if identity is None or not verify_endpoint_event_signature(event,
             public_key_b64=identity["public_key_b64"], signature_b64=payload.signature_b64):
             raise HTTPException(status_code=401, detail="invalid_endpoint_credential")
+        settings = request.app.state.settings
         result = await accept_event(factory, device_id=event.device_id, sequence=event.sequence,
             event_id=event.event_id, event_type=event.event_type.value,
-            observed_at=event.observed_at, payload=event.payload)
+            observed_at=event.observed_at, payload=event.payload,
+            online_threshold_seconds=settings.endpoint_online_threshold_seconds,
+            stale_threshold_seconds=settings.endpoint_stale_threshold_seconds)
     except HTTPException:
         raise
     except DBAPIError as exc:
