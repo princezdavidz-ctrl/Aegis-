@@ -88,7 +88,7 @@ async def test_stale_offline_transitions_are_once_only_and_recovery_resets_state
         async with admin_factory() as session:
             await session.execute(text("""
                 UPDATE public.endpoint_devices
-                SET last_heartbeat_at=now()-interval '5 minutes'
+                SET last_heartbeat_at=now()-interval '20 seconds'
                 WHERE id=:device_id
             """), {"device_id":device_id})
             await session.commit()
