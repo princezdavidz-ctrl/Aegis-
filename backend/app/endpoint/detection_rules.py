@@ -23,8 +23,6 @@ def _process_name(value: Any) -> str | None:
     candidate = value.strip()
     if not candidate or len(candidate) > 512 or any(ord(ch) < 32 for ch in candidate):
         return None
-    # Accept a basename from all three endpoint platforms, without trusting
-    # path contents as command-line or file evidence.
     basename = PureWindowsPath(candidate).name
     basename = PurePosixPath(basename).name
     normalized = basename.casefold()
@@ -33,8 +31,10 @@ def _process_name(value: Any) -> str | None:
     return normalized or None
 
 
-def evaluate_process_event(payload: dict[str, Any]) -> list[dict[str, Any]]:
+def evaluate_process_event(payload: Any) -> list[dict[str, Any]]:
     """Return zero or one bounded finding for a process inventory event."""
+    if not isinstance(payload, dict):
+        return []
     processes = payload.get("processes")
     if not isinstance(processes, list):
         return []
