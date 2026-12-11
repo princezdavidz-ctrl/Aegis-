@@ -209,7 +209,8 @@ def upgrade() -> None:
           ) THEN RAISE EXCEPTION 'endpoint manager role required' USING ERRCODE='42501'; END IF;
           UPDATE public.endpoint_detections
           SET status=p_status,updated_at=clock_timestamp()
-          WHERE tenant_id=p_tenant_id AND id=p_detection_id AND status<>'resolved'
+          WHERE tenant_id=p_tenant_id AND id=p_detection_id
+            AND status NOT IN ('resolved',p_status)
           RETURNING * INTO v_detection;
           GET DIAGNOSTICS v_rows=ROW_COUNT;
           IF v_rows=1 THEN
