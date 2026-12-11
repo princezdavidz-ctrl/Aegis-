@@ -148,7 +148,7 @@ class EndpointIsolationRequestInput(BaseModel):
     @classmethod
     def validate_reason(cls, value: str) -> str:
         value = value.strip()
-        if len(value) < 10 or any(ord(ch) < 32 and ch not in "\\t\\n" for ch in value):
+        if len(value) < 10 or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
             raise ValueError("a clear reason is required")
         return value
 
