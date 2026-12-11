@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+from uuid import uuid4
+
 import pytest
 
 from app.endpoint.webhook_worker import WebhookDeliveryWorker, _json_body
@@ -27,3 +30,33 @@ def test_worker_rejects_unbounded_concurrency():
 def test_worker_rejects_zero_concurrency():
     with pytest.raises(ValueError, match="max_concurrency"):
         WebhookDeliveryWorker(None, None, max_concurrency=0)
+
+
+
+class _PausedGateSession:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+    async def scalar(self, statement, params):
+        return False
+
+
+class _PausedGateFactory:
+    def __call__(self):
+        return _PausedGateSession()
+
+
+def test_worker_checks_emergency_gate_before_secret_decryption():
+    worker = WebhookDeliveryWorker(None, None)
+    worker._sessions = _PausedGateFactory()
+
+    result = asyncio.run(worker._deliver({
+        "outbox_id": str(uuid4()),
+        "lease_token": str(uuid4()),
+    }))
+
+    assert result.outcome == "retry"
+    assert result.error_code == "delivery_paused"
