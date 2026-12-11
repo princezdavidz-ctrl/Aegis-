@@ -110,12 +110,16 @@ def upgrade() -> None:
                 RETURN false;
             END IF;
 
+            -- Serialize quota decisions per tenant to avoid concurrent workers
+            -- all passing the same rate check. Count completed attempt outcomes,
+            -- not the whole batch's pre-created "started" events.
+            PERFORM pg_advisory_xact_lock(hashtextextended(v_tenant_id::text, 0));
             SELECT count(*) INTO v_recent_attempts
             FROM public.endpoint_webhook_delivery_attempt_events e
             WHERE e.tenant_id = v_tenant_id
-              AND e.event_type = 'started'
+              AND e.event_type IN ('delivered', 'retry', 'dead_letter')
               AND e.occurred_at > now() - interval '1 minute';
-            IF v_recent_attempts > v_max_per_minute THEN
+            IF v_recent_attempts >= v_max_per_minute THEN
                 RETURN false;
             END IF;
 
