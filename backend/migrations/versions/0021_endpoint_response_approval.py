@@ -75,10 +75,19 @@ def upgrade() -> None:
           WHERE m.tenant_id=p_tenant_id AND m.subject=p_actor AND m.status='active'
             AND m.role IN ('tenant_admin','security_manager')
         ) THEN RAISE EXCEPTION 'endpoint manager role required' USING ERRCODE='42501'; END IF;
-        IF NOT EXISTS (
-          SELECT 1 FROM public.endpoint_devices d
-          WHERE d.id=p_device_id AND d.tenant_id=p_tenant_id AND d.status='active'
-        ) THEN RAISE EXCEPTION 'active endpoint not found' USING ERRCODE='P0002'; END IF;
+        -- Serialize all response requests for this endpoint before checking
+        -- pending actions, preventing concurrent duplicate isolation requests.
+        PERFORM d.id FROM public.endpoint_devices d
+        WHERE d.id=p_device_id AND d.tenant_id=p_tenant_id AND d.status='active'
+        FOR UPDATE;
+        IF NOT FOUND THEN
+          RAISE EXCEPTION 'active endpoint not found' USING ERRCODE='P0002';
+        END IF;
+        UPDATE public.endpoint_response_actions a
+        SET status='expired'
+        WHERE a.tenant_id=p_tenant_id AND a.device_id=p_device_id
+          AND a.status IN ('pending_approval','approved_for_dispatch')
+          AND a.expires_at<=clock_timestamp();
         -- Do not create overlapping isolation requests for the same device.
         IF EXISTS (
           SELECT 1 FROM public.endpoint_response_actions a
