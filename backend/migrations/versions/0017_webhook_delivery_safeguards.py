@@ -13,6 +13,17 @@ depends_on = None
 
 def upgrade() -> None:
     op.execute("""
+        ALTER TABLE public.endpoint_webhook_delivery_attempt_events
+        DROP CONSTRAINT ck_webhook_attempt_event
+    """)
+    op.execute("""
+        ALTER TABLE public.endpoint_webhook_delivery_attempt_events
+        ADD CONSTRAINT ck_webhook_attempt_event
+        CHECK (event_type IN (
+            'started', 'authorized', 'delivered', 'retry', 'dead_letter', 'cancelled'
+        ))
+    """)
+    op.execute("""
         CREATE TABLE public.endpoint_webhook_tenant_delivery_limits (
             tenant_id uuid PRIMARY KEY REFERENCES public.tenants(id) ON DELETE RESTRICT,
             enabled boolean NOT NULL DEFAULT true,
@@ -117,20 +128,35 @@ def upgrade() -> None:
             SELECT count(*) INTO v_recent_attempts
             FROM public.endpoint_webhook_delivery_attempt_events e
             WHERE e.tenant_id = v_tenant_id
-              AND e.event_type IN ('delivered', 'retry', 'dead_letter')
+              AND e.event_type = 'authorized'
               AND e.occurred_at > now() - interval '1 minute';
             IF v_recent_attempts >= v_max_per_minute THEN
                 RETURN false;
             END IF;
 
             SELECT count(*) INTO v_inflight
-            FROM public.endpoint_webhook_outbox o
-            WHERE o.tenant_id = v_tenant_id
-              AND o.status = 'processing'
-              AND o.lease_expires_at > now();
-            IF v_inflight > v_max_inflight THEN
+            FROM public.endpoint_webhook_delivery_attempt_events a
+            WHERE a.tenant_id = v_tenant_id
+              AND a.event_type = 'authorized'
+              AND a.occurred_at > now() - interval '10 minutes'
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM public.endpoint_webhook_delivery_attempt_events done
+                  WHERE done.outbox_id = a.outbox_id
+                    AND done.attempt_number = a.attempt_number
+                    AND done.event_type IN ('delivered', 'retry', 'dead_letter', 'cancelled')
+              );
+            IF v_inflight >= v_max_inflight THEN
                 RETURN false;
             END IF;
+
+            -- Reserve quota atomically while holding the tenant advisory lock.
+            INSERT INTO public.endpoint_webhook_delivery_attempt_events(
+                tenant_id, outbox_id, attempt_number, event_type
+            )
+            SELECT o.tenant_id, o.id, o.attempt_count, 'authorized'
+            FROM public.endpoint_webhook_outbox o
+            WHERE o.id = p_outbox_id;
 
             RETURN true;
         END
