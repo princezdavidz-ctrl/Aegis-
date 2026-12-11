@@ -37,3 +37,28 @@ tenant quotas, a kill switch, audit events and integration tests are in place.
 
 The revision follows `0012_endpoint_heartbeat_health`, the current endpoint
 heartbeat head. It does not assume a cloud KMS is configured.
+
+
+## Endpoint health recovery events
+
+Migration `0018_endpoint_health_webhooks` connects verified heartbeat ingestion
+to the durable outbox. The accepted heartbeat and any recovery notification
+are committed in the same database transaction. The prior heartbeat timestamp
+is read while the endpoint row is locked, so concurrent heartbeats cannot
+manufacture duplicate state transitions.
+
+- A recovery is emitted only when the previous heartbeat age exceeded the
+  configured online threshold. The payload records whether the prior state was
+  `stale` or `offline`, and the new state as `online`.
+- The event type is `endpoint.health.recovered`. Only active destinations in
+  the same tenant that explicitly subscribe to that event receive an outbox row.
+- The idempotency key is deterministic per tenant, device, source heartbeat
+  and destination. Disabled destinations are excluded.
+- The payload hash is SHA-256 over deterministic compact JSON. A failed
+  outbox insert rolls back the heartbeat acceptance as well.
+- This path does not send HTTP. The global delivery switch remains OFF by
+  default and tenant quotas and the pre-send authorization gate still apply.
+
+Stale/offline status remains derived from heartbeat age when the fleet is read.
+A scheduled transition evaluator for emitting stale/offline notifications
+requires a separate bounded scheduler and is not enabled by this migration.
