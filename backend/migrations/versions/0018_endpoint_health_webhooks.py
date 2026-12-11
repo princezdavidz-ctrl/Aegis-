@@ -87,7 +87,7 @@ def upgrade() -> None:
               RAISE EXCEPTION 'endpoint provisioner role required' USING ERRCODE='42501';
             END IF;
             IF p_tenant_id IS NULL OR p_device_id IS NULL OR p_source_event_id IS NULL
-              OR p_event_type <> 'endpoint.health.recovered'
+              OR p_event_type IS NULL OR p_event_type <> 'endpoint.health.recovered'
               OR p_idempotency_prefix IS NULL
               OR length(p_idempotency_prefix) NOT BETWEEN 1 AND 90
               OR p_payload IS NULL OR jsonb_typeof(p_payload) <> 'object'
