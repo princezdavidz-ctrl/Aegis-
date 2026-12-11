@@ -14,6 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.endpoint.identity import create_enrollment_token, verify_endpoint_event_signature
 from app.endpoint.schemas import EndpointPlatform, EndpointTelemetryEnvelope
+from app.repositories.endpoint_response import (
+    approve_endpoint_isolation, list_endpoint_response_actions, request_endpoint_isolation,
+)
 from app.repositories.endpoint_detections import (
     list_endpoint_detections, update_endpoint_detection_status,
 )
@@ -135,6 +138,47 @@ class EndpointDetectionStatusOutput(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     detection_id: UUID
     status: Literal["acknowledged", "resolved"]
+
+
+class EndpointIsolationRequestInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    reason: str = Field(min_length=10, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 10 or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+            raise ValueError("a clear reason is required")
+        return value
+
+
+class EndpointResponseActionSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    action_id: UUID
+    device_id: UUID
+    action: Literal["isolate"]
+    reason: str
+    status: Literal["pending_approval", "approved_for_dispatch", "rejected", "expired"]
+    requested_by: str
+    requested_at: datetime
+    expires_at: datetime
+    approved_by: str | None
+    approved_at: datetime | None
+
+
+class EndpointResponseActionListOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    items: list[EndpointResponseActionSummary]
+    limit: int
+
+
+class EndpointResponseActionOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    action_id: UUID
+    status: Literal["pending_approval", "approved_for_dispatch"]
+    expires_at: datetime | None = None
+    approved_at: datetime | None = None
 
 
 def _provisioner_factory(request: Request) -> async_sessionmaker[AsyncSession]:
@@ -317,6 +361,82 @@ async def change_detection_status(
     if not updated:
         raise HTTPException(status_code=404, detail="endpoint_detection_not_found_or_final")
     return EndpointDetectionStatusOutput(detection_id=detection_id, status=payload.status)
+
+
+@router.post(
+    "/devices/{device_id}/response/isolation",
+    response_model=EndpointResponseActionOutput,
+    status_code=status.HTTP_201_CREATED,
+)
+async def request_endpoint_isolation_route(
+    device_id: UUID,
+    payload: EndpointIsolationRequestInput,
+    request: Request,
+    tenant: TenantContext = Depends(get_tenant_context),
+    principal: Principal = Depends(get_current_principal),
+) -> EndpointResponseActionOutput:
+    _require_endpoint_manager(tenant)
+    try:
+        result = await request_endpoint_isolation(
+            _provisioner_factory(request), tenant_id=tenant.tenant_id,
+            device_id=device_id, actor=principal.subject, reason=payload.reason,
+        )
+    except DBAPIError as exc:
+        raise _database_error(exc) from None
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="endpoint_service_unavailable") from None
+    return EndpointResponseActionOutput(
+        action_id=result["action_id"], status=result["status"],
+        expires_at=result["expires_at"],
+    )
+
+
+@router.post(
+    "/response-actions/{action_id}/approve",
+    response_model=EndpointResponseActionOutput,
+)
+async def approve_endpoint_isolation_route(
+    action_id: UUID,
+    request: Request,
+    tenant: TenantContext = Depends(get_tenant_context),
+    principal: Principal = Depends(get_current_principal),
+) -> EndpointResponseActionOutput:
+    _require_endpoint_manager(tenant)
+    try:
+        result = await approve_endpoint_isolation(
+            _provisioner_factory(request), tenant_id=tenant.tenant_id,
+            action_id=action_id, actor=principal.subject,
+        )
+    except DBAPIError as exc:
+        raise _database_error(exc) from None
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="endpoint_service_unavailable") from None
+    return EndpointResponseActionOutput(
+        action_id=result["action_id"], status=result["status"],
+        approved_at=result["approved_at"],
+    )
+
+
+@router.get("/response-actions", response_model=EndpointResponseActionListOutput)
+async def list_endpoint_response_actions_route(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=200),
+    tenant: TenantContext = Depends(get_tenant_context),
+    principal: Principal = Depends(get_current_principal),
+) -> EndpointResponseActionListOutput:
+    _require_endpoint_manager(tenant)
+    try:
+        rows = await list_endpoint_response_actions(
+            _provisioner_factory(request), tenant_id=tenant.tenant_id,
+            actor=principal.subject, limit=limit,
+        )
+    except DBAPIError as exc:
+        raise _database_error(exc) from None
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="endpoint_service_unavailable") from None
+    return EndpointResponseActionListOutput(
+        items=[EndpointResponseActionSummary(**row) for row in rows], limit=limit,
+    )
 
 
 @router.post("/{device_id}/revoke", status_code=status.HTTP_204_NO_CONTENT)
