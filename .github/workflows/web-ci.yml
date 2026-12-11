@@ -149,6 +149,7 @@ jobs:
       AEGIS_TEST_MUTATOR_DATABASE_URL: postgresql+asyncpg://aegis_test_mutator:aegis_ci_mutator_password@localhost:5432/aegis_test
       AEGIS_TEST_PROVISIONER_DATABASE_URL: postgresql+asyncpg://aegis_provisioner:aegis_ci_provisioner_password@localhost:5432/aegis_test
       AEGIS_TEST_INGESTOR_DATABASE_URL: postgresql+asyncpg://aegis_ingestor:aegis_ci_ingestor_password@localhost:5432/aegis_test
+      AEGIS_TEST_WEBHOOK_WORKER_DATABASE_URL: postgresql+asyncpg://aegis_webhook_worker:aegis_ci_webhook_worker_password@localhost:5432/aegis_test
       PGPASSWORD: postgres
     steps:
       - name: Check out repository
@@ -182,7 +183,7 @@ jobs:
           PGPASSWORD: postgres
         run: psql -h localhost -U postgres -d aegis_test -v ON_ERROR_STOP=1 -c "GRANT SELECT, UPDATE, DELETE ON TABLE audit_events TO aegis_test_mutator"
       - name: Verify tenant RLS, provisioning function and least-privilege roles
-        run: python -m pytest backend/tests/test_postgres_rls.py backend/tests/test_postgres_memberships.py backend/tests/test_postgres_tenant_profile.py backend/tests/test_postgres_assets.py backend/tests/test_postgres_endpoints.py backend/tests/test_postgres_knowledge.py -q
+        run: python -m pytest backend/tests/test_postgres_rls.py backend/tests/test_postgres_memberships.py backend/tests/test_postgres_tenant_profile.py backend/tests/test_postgres_assets.py backend/tests/test_postgres_endpoints.py backend/tests/test_postgres_knowledge.py backend/tests/test_postgres_webhook_worker.py -q
 
   container-smoke:
     name: Build and smoke-test API container

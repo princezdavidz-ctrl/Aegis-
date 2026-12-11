@@ -18,3 +18,5 @@ GRANT USAGE ON SCHEMA public TO aegis_test_mutator;
 ALTER ROLE aegis_provisioner PASSWORD 'aegis_ci_provisioner_password';
 
 ALTER ROLE aegis_ingestor PASSWORD 'aegis_ci_ingestor_password';
+
+ALTER ROLE aegis_webhook_worker PASSWORD 'aegis_ci_webhook_worker_password';
