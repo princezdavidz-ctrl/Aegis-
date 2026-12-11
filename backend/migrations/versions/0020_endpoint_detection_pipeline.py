@@ -14,7 +14,7 @@ def upgrade() -> None:
           device_id uuid NOT NULL REFERENCES public.endpoint_devices(id) ON DELETE RESTRICT,
           source_event_id uuid NOT NULL,
           processed_at timestamptz NOT NULL DEFAULT now(),
-          PRIMARY KEY (tenant_id,source_event_id)
+          PRIMARY KEY (tenant_id,device_id,source_event_id)
         )
     """)
     op.execute("ALTER TABLE public.endpoint_detection_event_state ENABLE ROW LEVEL SECURITY")
@@ -46,7 +46,7 @@ def upgrade() -> None:
           CONSTRAINT ck_endpoint_detection_evidence_object
             CHECK (jsonb_typeof(evidence)='object' AND octet_length(evidence::text)<=8192),
           CONSTRAINT uq_endpoint_detection_source_rule
-            UNIQUE (tenant_id,source_event_id,rule_id)
+            UNIQUE (tenant_id,device_id,source_event_id,rule_id)
         )
     """)
     op.execute("CREATE INDEX ix_endpoint_detections_tenant_status_detected ON public.endpoint_detections(tenant_id,status,detected_at DESC)")
@@ -103,15 +103,16 @@ def upgrade() -> None:
         LANGUAGE plpgsql SECURITY DEFINER
         SET search_path=pg_catalog,public,pg_temp
         AS $function$
-        DECLARE v_item jsonb; v_count integer := 0;
+        DECLARE v_item jsonb; v_count integer := 0; v_inserted integer := 0;
         BEGIN
           IF session_user <> 'aegis_provisioner' THEN
             RAISE EXCEPTION 'endpoint provisioner role required' USING ERRCODE='42501';
           END IF;
           IF p_tenant_id IS NULL OR p_device_id IS NULL OR p_source_event_id IS NULL
             OR p_findings IS NULL OR jsonb_typeof(p_findings)<>'array'
-            OR jsonb_array_length(p_findings)>50
           THEN RAISE EXCEPTION 'invalid endpoint detection result' USING ERRCODE='22023'; END IF;
+          IF jsonb_array_length(p_findings)>50 THEN
+            RAISE EXCEPTION 'too many endpoint detection findings' USING ERRCODE='22023'; END IF;
           IF NOT EXISTS (
             SELECT 1 FROM public.endpoint_events e
             JOIN public.endpoint_devices d
@@ -126,7 +127,7 @@ def upgrade() -> None:
               OR coalesce(v_item->>'severity','') NOT IN ('low','medium','high','critical')
               OR length(coalesce(v_item->>'title','')) NOT BETWEEN 1 AND 160
               OR length(coalesce(v_item->>'description','')) NOT BETWEEN 1 AND 1000
-              OR jsonb_typeof(v_item->'evidence')<>'object'
+              OR jsonb_typeof(v_item->'evidence') IS DISTINCT FROM 'object'
               OR octet_length((v_item->'evidence')::text)>8192
             THEN RAISE EXCEPTION 'invalid endpoint detection finding' USING ERRCODE='22023'; END IF;
             INSERT INTO public.endpoint_detections(
@@ -134,8 +135,9 @@ def upgrade() -> None:
             ) VALUES (
               p_tenant_id,p_device_id,p_source_event_id,v_item->>'rule_id',
               v_item->>'severity',v_item->>'title',v_item->>'description',v_item->'evidence'
-            ) ON CONFLICT (tenant_id,source_event_id,rule_id) DO NOTHING;
-            GET DIAGNOSTICS v_count = v_count + ROW_COUNT;
+            ) ON CONFLICT (tenant_id,device_id,source_event_id,rule_id) DO NOTHING;
+            GET DIAGNOSTICS v_inserted = ROW_COUNT;
+            v_count := v_count + v_inserted;
           END LOOP;
           INSERT INTO public.endpoint_detection_event_state(
             tenant_id,device_id,source_event_id,processed_at
