@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
 import json
 from uuid import UUID
 from sqlalchemy import text
@@ -51,16 +52,54 @@ async def get_active_device_key(factory: async_sessionmaker[AsyncSession], *,
 
 async def accept_event(factory: async_sessionmaker[AsyncSession], *, device_id: UUID,
     sequence: int, event_id: UUID, event_type: str, observed_at: datetime,
-    payload: dict[str, object]) -> dict[str, object]:
+    payload: dict[str, object], online_threshold_seconds: int = 120,
+    stale_threshold_seconds: int = 900) -> dict[str, object]:
+    """Persist a verified event and any recovery notification in one transaction."""
+    if not 1 <= online_threshold_seconds <= 3600:
+        raise ValueError("invalid online heartbeat threshold")
+    if not online_threshold_seconds < stale_threshold_seconds <= 86400:
+        raise ValueError("invalid stale heartbeat threshold")
     async with factory() as session:
-        row = (await session.execute(text("""
-          SELECT device_id,tenant_id,event_id,sequence,received_at
-          FROM public.aegis_endpoint_accept_event(
-            :device_id,:sequence,:event_id,:event_type,:observed_at,CAST(:payload AS jsonb))
-        """), {"device_id":device_id,"sequence":sequence,"event_id":event_id,
-          "event_type":event_type,"observed_at":observed_at,
-          "payload":json.dumps(payload,separators=(",",":"),allow_nan=False)})).one()
-        await session.commit()
+        async with session.begin():
+            row = (await session.execute(text("""
+              SELECT device_id,tenant_id,event_id,sequence,received_at,previous_heartbeat_at
+              FROM public.aegis_endpoint_accept_event_with_health(
+                :device_id,:sequence,:event_id,:event_type,:observed_at,CAST(:payload AS jsonb))
+            """), {"device_id":device_id,"sequence":sequence,"event_id":event_id,
+              "event_type":event_type,"observed_at":observed_at,
+              "payload":json.dumps(payload,separators=(",",":"),allow_nan=False)})).one()
+
+            previous = row.previous_heartbeat_at
+            if event_type == "heartbeat" and previous is not None:
+                age_seconds = max(0.0, (row.received_at - previous).total_seconds())
+                if age_seconds > online_threshold_seconds:
+                    previous_health = "offline" if age_seconds > stale_threshold_seconds else "stale"
+                    notification = {
+                        "schema_version": 1,
+                        "event_type": "endpoint.health.recovered",
+                        "event_id": str(event_id),
+                        "occurred_at": row.received_at.isoformat(),
+                        "tenant_id": str(row.tenant_id),
+                        "device_id": str(device_id),
+                        "sequence": sequence,
+                        "previous_health_status": previous_health,
+                        "health_status": "online",
+                    }
+                    encoded = json.dumps(notification, ensure_ascii=False,
+                        separators=(",",":"), sort_keys=True, allow_nan=False).encode("utf-8")
+                    await session.execute(text("""
+                      SELECT public.aegis_webhook_enqueue_endpoint_health(
+                        :tenant_id,:device_id,:source_event_id,:event_type,
+                        :idempotency_prefix,CAST(:payload AS jsonb),:payload_sha256)
+                    """), {
+                        "tenant_id": row.tenant_id,
+                        "device_id": device_id,
+                        "source_event_id": event_id,
+                        "event_type": "endpoint.health.recovered",
+                        "idempotency_prefix": f"epr:{device_id}:{event_id}",
+                        "payload": encoded.decode("utf-8"),
+                        "payload_sha256": hashlib.sha256(encoded).hexdigest(),
+                    })
         return {"device_id":row.device_id,"tenant_id":row.tenant_id,
           "event_id":row.event_id,"sequence":row.sequence,"received_at":row.received_at}
 
