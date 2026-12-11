@@ -79,18 +79,52 @@ async def test_endpoint_isolation_requires_distinct_manager_and_is_audited():
             assert request.status == "pending_approval"
 
         async with provisioner_factory() as session:
+            with pytest.raises(Exception, match="active isolation request already exists"):
+                await session.execute(text("""
+                    SELECT * FROM public.aegis_endpoint_response_request(
+                      :tenant_id,:device_id,:actor,:reason)
+                """), {"tenant_id":tenant_id,"device_id":device_id,"actor":owner,
+                    "reason":"Duplicate containment request for same endpoint"})
+        
+        # Expired pending requests are retired transactionally before a new request.
+        async with admin_factory() as session:
+            await session.execute(text("""
+                UPDATE public.endpoint_response_actions
+                SET expires_at=clock_timestamp()-interval '1 minute'
+                WHERE id=:action_id
+            """), {"action_id":request.action_id})
+            await session.commit()
+
+        async with provisioner_factory() as session:
+            replacement_request = (await session.execute(text("""
+                SELECT action_id,status,expires_at
+                FROM public.aegis_endpoint_response_request(
+                  :tenant_id,:device_id,:actor,:reason)
+            """), {"tenant_id":tenant_id,"device_id":device_id,"actor":owner,
+                "reason":"Renewed containment request after previous approval expired"})).one()
+            await session.commit()
+            assert replacement_request.status == "pending_approval"
+
+        async with admin_factory() as session:
+            expired_status = (await session.execute(text("""
+                SELECT status FROM public.endpoint_response_actions WHERE id=:action_id
+            """), {"action_id":request.action_id})).scalar_one()
+            assert expired_status == "expired"
+            await session.commit()
+
+        async with provisioner_factory() as session:
             with pytest.raises(Exception, match="requester cannot approve"):
                 await session.execute(text("""
                     SELECT * FROM public.aegis_endpoint_response_approve(
                       :tenant_id,:action_id,:actor)
-                """), {"tenant_id":tenant_id,"action_id":request.action_id,"actor":owner})
+                """), {"tenant_id":tenant_id,"action_id":replacement_request.action_id,"actor":owner})
 
         async with provisioner_factory() as session:
             approved = (await session.execute(text("""
                 SELECT action_id,status,approved_at
                 FROM public.aegis_endpoint_response_approve(
                   :tenant_id,:action_id,:actor)
-            """), {"tenant_id":tenant_id,"action_id":request.action_id,"actor":approver})).one()
+            """), {"tenant_id":tenant_id,"action_id":replacement_request.action_id,"actor":approver})).one()
             await session.commit()
             assert approved.status == "approved_for_dispatch"
             assert approved.approved_at is not None
@@ -106,7 +140,7 @@ async def test_endpoint_isolation_requires_distinct_manager_and_is_audited():
             row = (await session.execute(text("""
                 SELECT status,requested_by,approved_by
                 FROM public.endpoint_response_actions WHERE id=:action_id
-            """), {"action_id":request.action_id})).one()
+            """), {"action_id":replacement_request.action_id})).one()
             assert row.status == "approved_for_dispatch"
             assert row.requested_by == owner
             assert row.approved_by == approver
@@ -114,7 +148,7 @@ async def test_endpoint_isolation_requires_distinct_manager_and_is_audited():
                 SELECT action FROM public.audit_events
                 WHERE tenant_id=:tenant_id AND resource_type='endpoint_response_action'
                   AND resource_id=:resource_id ORDER BY occurred_at
-            """), {"tenant_id":tenant_id,"resource_id":str(request.action_id)})).all()
+            """), {"tenant_id":tenant_id,"resource_id":str(replacement_request.action_id)})).all()
             assert [item.action for item in audit] == [
                 "endpoint.response.request","endpoint.response.approve"
             ]
