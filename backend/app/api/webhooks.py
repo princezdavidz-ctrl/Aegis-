@@ -71,6 +71,8 @@ class WebhookDestinationView(BaseModel):
     event_types: list[str]
     secret_version: int
     created_at: datetime
+    updated_at: datetime | None = None
+    disabled_at: datetime | None = None
 
 
 class WebhookDestinationList(BaseModel):
