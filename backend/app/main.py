@@ -6,6 +6,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import boto3
 from aegis_ai.config import AISettings
 from aegis_ai.gateway import ModelGateway
 from aegis_ai.providers.openai_compatible import OpenAICompatibleProvider
@@ -21,8 +22,10 @@ from app.api.membership_bootstrap import router as membership_bootstrap_router
 from app.api.memberships import router as membership_router
 from app.api.tenant_profile import router as tenant_profile_router
 from app.api.tenants import router as tenant_router
+from app.api.webhooks import router as webhook_router
 from app.config import Settings
 from app.db.session import create_session_factory
+from app.endpoint.webhook_secrets import KMSWebhookSecretProvider
 from app.health import router as health_router
 from app.security.authentication import CredentialVerifier
 from app.security.oidc import OidcJwtCredentialVerifier
@@ -72,6 +75,7 @@ def create_app(
         application.state.knowledge_runtime = None
         application.state.ai_provider = None
         application.state.specialist_analysis_service = None
+        application.state.webhook_secret_provider = None
 
         try:
             knowledge_settings = KnowledgeSettings.from_environment(
@@ -89,6 +93,12 @@ def create_app(
                 )
                 engines.append(engine)
                 application.state.session_factory = factory
+
+            if resolved_settings.webhook_kms_key_id is not None:
+                kms_client = boto3.client("kms")
+                application.state.webhook_secret_provider = KMSWebhookSecretProvider(
+                    kms_client, resolved_settings.webhook_kms_key_id.get_secret_value()
+                )
 
             if resolved_settings.provisioner_database_url is not None:
                 provisioner_engine, provisioner_factory = create_session_factory(
@@ -136,6 +146,7 @@ def create_app(
             yield
         finally:
             application.state.knowledge_runtime = None
+            application.state.webhook_secret_provider = None
             try:
                 if ai_provider is not None:
                     await ai_provider.aclose()
@@ -162,6 +173,7 @@ def create_app(
     application.include_router(tenant_profile_router)
     application.include_router(assets_router)
     application.include_router(endpoint_router)
+    application.include_router(webhook_router)
     return application
 
 

@@ -28,6 +28,7 @@ class Settings(BaseModel):
     oidc_jwks_cache_seconds: int = Field(default=300, ge=30, le=600)
     endpoint_online_threshold_seconds: int = Field(default=120, ge=1, le=3600)
     endpoint_stale_threshold_seconds: int = Field(default=900, ge=2, le=86400)
+    webhook_kms_key_id: SecretStr | None = Field(default=None, min_length=1, max_length=512)
 
     @field_validator("app_name")
     @classmethod
@@ -66,6 +67,7 @@ class Settings(BaseModel):
         for setting, variable in (
             ("database_url", "AEGIS_DATABASE_URL"),
             ("provisioner_database_url", "AEGIS_PROVISIONER_DATABASE_URL"),
+            ("webhook_kms_key_id", "AEGIS_WEBHOOK_KMS_KEY_ID"),
             ("oidc_issuer", "AEGIS_OIDC_ISSUER"),
             ("oidc_audience", "AEGIS_OIDC_AUDIENCE"),
             ("oidc_jwks_url", "AEGIS_OIDC_JWKS_URL"),

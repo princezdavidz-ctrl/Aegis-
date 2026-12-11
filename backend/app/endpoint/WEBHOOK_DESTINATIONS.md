@@ -1,17 +1,33 @@
-# Webhook destination management database boundary
+# Webhook destination management
 
-Migration 0014 adds three SECURITY DEFINER operations for creating, listing
-and disabling webhook destinations. Each function has a fixed search_path,
-checks active tenant membership and manager role from the database, and is
-owned by aegis_migrator. Only aegis_provisioner receives EXECUTE; the role
-receives no direct table privileges.
+Migration 0014 provides tenant-manager SECURITY DEFINER operations; migration
+0015 binds the destination UUID before envelope encryption. The FastAPI API
+exposes tenant-scoped create, list and disable operations at
+`/api/v1/webhooks`.
 
-The create operation accepts only an encrypted secret envelope and KMS key
-reference. It does not accept plaintext secret material. List results omit
-ciphertext and key references. Disable is tenant- and destination-scoped.
+## API and secret handling
 
-The API layer must still authenticate the caller, validate the HTTPS URL with
-validate_webhook_url, obtain ciphertext from the configured KMS envelope
-provider, enforce tenant role, rate limits and audit requirements, and never
-return ciphertext. Delivery remains disabled. Rotation and deletion/revocation
-are separate follow-up work; this migration does not grant worker access.
+- Creation requires a verified tenant context and tenant-admin/security-manager
+  role. The tenant ID is never accepted from the request body.
+- The API validates the HTTPS destination and event-type allowlist, generates
+  a 256-bit random signing secret, encrypts it with the configured AWS KMS
+  envelope provider, and persists only ciphertext and the KMS key reference.
+- KMS encryption context binds the envelope to the exact tenant, destination
+  UUID and secret version. The plaintext signing secret is returned once in
+  the create response; it is never returned by list or disable operations.
+- Configure `AEGIS_WEBHOOK_KMS_KEY_ID` and the ECS task role. The role needs
+  only the required KMS GenerateDataKey and Decrypt permissions for that key.
+  boto3 uses the AWS SDK credential chain; do not configure static credentials.
+- If the KMS key is not configured, creation fails closed. Listing and
+  disabling still require the provisioner database and manager authorization.
+- Disable is tenant- and destination-scoped. A disabled destination cannot be
+  re-enabled through this API.
+
+## Explicitly not implemented
+
+Secret rotation, immutable API audit events, durable enqueue integration,
+outbox worker leasing, pinned-IP HTTP delivery, retry scheduling, delivery
+attempt records, tenant quotas and the global delivery kill switch remain
+separate work. No outbound HTTP delivery is enabled by this API. The API
+creation endpoint must not be interpreted as proof that notifications are
+being delivered.
