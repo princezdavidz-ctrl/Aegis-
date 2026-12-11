@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -13,6 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.endpoint.identity import create_enrollment_token, verify_endpoint_event_signature
 from app.endpoint.schemas import EndpointPlatform, EndpointTelemetryEnvelope
+from app.repositories.endpoint_detections import (
+    list_endpoint_detections, update_endpoint_detection_status,
+)
 from app.repositories.endpoint_devices import (
     accept_event, create_invitation, get_active_device_key, list_devices, redeem_invitation, revoke_device,
 )
@@ -98,6 +102,39 @@ class EventAcceptedOutput(BaseModel):
     event_id: UUID
     sequence: int
     received_at: datetime
+
+
+class EndpointDetectionSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    detection_id: UUID
+    device_id: UUID
+    source_event_id: UUID
+    rule_id: str
+    severity: Literal["low", "medium", "high", "critical"]
+    title: str
+    description: str
+    evidence: dict[str, object]
+    status: Literal["open", "acknowledged", "resolved"]
+    detected_at: datetime
+    updated_at: datetime
+
+
+class EndpointDetectionListOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    items: list[EndpointDetectionSummary]
+    limit: int
+    status: Literal["all", "open", "acknowledged", "resolved"]
+
+
+class EndpointDetectionStatusInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    status: Literal["acknowledged", "resolved"]
+
+
+class EndpointDetectionStatusOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    detection_id: UUID
+    status: Literal["acknowledged", "resolved"]
 
 
 def _provisioner_factory(request: Request) -> async_sessionmaker[AsyncSession]:
@@ -233,6 +270,53 @@ async def ingest_signed_event(payload: SignedEventInput, request: Request) -> Ev
         raise HTTPException(status_code=503, detail="endpoint_service_unavailable") from None
     return EventAcceptedOutput(device_id=result["device_id"], event_id=result["event_id"],
         sequence=result["sequence"], received_at=result["received_at"])
+
+
+@router.get("/detections", response_model=EndpointDetectionListOutput)
+async def list_detections(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=200),
+    detection_status: Literal["all", "open", "acknowledged", "resolved"] = Query(default="open", alias="status"),
+    tenant: TenantContext = Depends(get_tenant_context),
+    principal: Principal = Depends(get_current_principal),
+) -> EndpointDetectionListOutput:
+    _require_endpoint_manager(tenant)
+    try:
+        rows = await list_endpoint_detections(
+            _provisioner_factory(request), tenant_id=tenant.tenant_id,
+            actor=principal.subject, limit=limit, status=detection_status,
+        )
+    except DBAPIError as exc:
+        raise _database_error(exc) from None
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="endpoint_service_unavailable") from None
+    return EndpointDetectionListOutput(
+        items=[EndpointDetectionSummary(**row) for row in rows],
+        limit=limit, status=detection_status,
+    )
+
+
+@router.patch("/detections/{detection_id}/status", response_model=EndpointDetectionStatusOutput)
+async def change_detection_status(
+    detection_id: UUID,
+    payload: EndpointDetectionStatusInput,
+    request: Request,
+    tenant: TenantContext = Depends(get_tenant_context),
+    principal: Principal = Depends(get_current_principal),
+) -> EndpointDetectionStatusOutput:
+    _require_endpoint_manager(tenant)
+    try:
+        updated = await update_endpoint_detection_status(
+            _provisioner_factory(request), tenant_id=tenant.tenant_id,
+            detection_id=detection_id, actor=principal.subject, status=payload.status,
+        )
+    except DBAPIError as exc:
+        raise _database_error(exc) from None
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="endpoint_service_unavailable") from None
+    if not updated:
+        raise HTTPException(status_code=404, detail="endpoint_detection_not_found_or_final")
+    return EndpointDetectionStatusOutput(detection_id=detection_id, status=payload.status)
 
 
 @router.post("/{device_id}/revoke", status_code=status.HTTP_204_NO_CONTENT)
